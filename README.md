@@ -4,6 +4,8 @@
 
 Inspired by [Freefall](https://github.com/walidboulanouar/freefall) — fresh native implementation from scratch.
 
+> **New here?** Start with the step-by-step **[User Guide (GUIDE.md)](GUIDE.md)** for Linux (Sway) & Windows 11.
+
 ## 5-Model Sarvam AI Architecture
 
 | Stage | Sarvam Model | Role |
