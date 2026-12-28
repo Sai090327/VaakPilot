@@ -109,6 +109,14 @@ python agent.py "open notepad and type hello from VaakPilot"
 
 English (`en-IN`), Telugu (`te-IN` / Tenglish), Hindi (`hi-IN` / Hinglish), and Tamil (`ta-IN` / Tanglish) across voice input, planning, and spoken replies — plus `Auto` script detection.
 
+## About
+
+**VaakPilot** was built during the **Sarvam AI Year-End Hackathon 2026** (*Open Initiative* track) to make computer-use AI genuinely usable in Indian languages — not just English. Inspired by [Freefall](https://github.com/walidboulanouar/freefall) and built from scratch with a safety-first design, VaakPilot combines Sarvam's speech, vision, decision, and embedding models with native OS control so anyone can talk naturally in Telugu, Tenglish, Hindi, Hinglish, Tamil, Tanglish, or English and watch their computer complete real multi-step work safely.
+
+- **Author:** Singara Thejonanda Sai (`@Sai090327`)
+- **Inspiration:** [Freefall](https://github.com/walidboulanouar/freefall)
+- **Docs:** [User Guide (GUIDE.md)](GUIDE.md) · [Wireframe (WIREFRAME.md)](WIREFRAME.md)
+
 ## License
 
 Built for the Sarvam Year-End Hackathon (25–29 Dec 2026). All rights retained by the author.
