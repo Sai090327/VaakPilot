@@ -69,11 +69,11 @@ python agent.py "open notepad and type hello from VaakPilot"
 
 ### Android APK (`android/`)
 
-- Pure zero-dep Android SDK build produces `VaakPilot.apk` (`~21 KB`, `minSdk 26`, `targetSdk 36`).
-- Cloud build included at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml).
+- **Direct download:** **[VaakPilot.apk (21 KB, signed debug APK)](releases/VaakPilot.apk?raw=1)** (`com.vaakpilot.app`, `minSdk 26`, `targetSdk 36`).
+- Pure zero-dep Android SDK build (`aapt2` + `javac` + `d8` + `zipalign` + `apksigner`). Cloud workflow also included at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml).
 - Install via USB:
   ```bash
-  ~/Android/Sdk/platform-tools/adb install -r VaakPilot.apk
+  ~/Android/Sdk/platform-tools/adb install -r releases/VaakPilot.apk
   ```
 
 ## Verified Benchmarks (Observed Local Runs)
