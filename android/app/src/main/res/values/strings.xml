@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VaakPilot</string>
+    <string name="accessibility_service_description">Lets VaakPilot see your screen, show a target reticle, and tap, type, scroll, or drag when you ask it to control your phone by voice.</string>
+</resources>

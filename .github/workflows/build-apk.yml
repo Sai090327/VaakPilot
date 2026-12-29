@@ -29,7 +29,7 @@ jobs:
           SDKMGR="$(command -v sdkmanager || find "$SDK" -name sdkmanager -type f 2>/dev/null | head -n 1)"
           if [ -n "$SDKMGR" ]; then
             yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
-            "$SDKMGR" "platforms;android-34" "build-tools;34.0.0" || true
+            "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" || true
           fi
 
       - name: Set up Gradle
