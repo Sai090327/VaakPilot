@@ -347,6 +347,10 @@ class VaakPilotOverlay(Gtk.Window):
 
         self.busy = False
         self.recording = False
+        self._hands_free = False
+        self._cancel_listen = False
+        self._speaking = False
+        self._rearm_pending = False
         self.agent: VaakAgent | None = None
         self.recorder = NativeVoiceRecorder()
         self.vinput = VirtualInput()
@@ -493,9 +497,13 @@ class VaakPilotOverlay(Gtk.Window):
         self.chk_mem = Gtk.CheckButton(label="Memory (embeddinggemma-2)")
         self.chk_mem.set_active(bool(self.cfg["use_memory"]))
         self.chk_mem.connect("toggled", self._on_setting_changed)
+        self.chk_always_listen = Gtk.CheckButton(label="Always listen (hands-free)")
+        self.chk_always_listen.set_active(bool(self.cfg.get("always_listen", True)))
+        self.chk_always_listen.connect("toggled", self._on_setting_changed)
         row2.pack_start(self.chk_speak, False, False, 0)
         row2.pack_start(self.chk_reticle, False, False, 0)
         row2.pack_start(self.chk_mem, False, False, 0)
+        row2.pack_start(self.chk_always_listen, False, False, 0)
         box.pack_start(row2, False, False, 0)
 
         hist_title = Gtk.Label(label="RECENT RUNS")
@@ -554,6 +562,7 @@ class VaakPilotOverlay(Gtk.Window):
             self.chk_speak.set_active(bool(self.cfg.get("speak", True)))
             self.chk_reticle.set_active(bool(self.cfg.get("show_reticle", True)))
             self.chk_mem.set_active(bool(self.cfg.get("use_memory", True)))
+            self.chk_always_listen.set_active(bool(self.cfg.get("always_listen", True)))
             self._set_status(
                 f"Configured: {self.cfg.get('provider')} / {self.cfg.get('model')} ({len(get_enabled_agents(self.cfg))} agents, {len(get_enabled_mcp_servers(self.cfg))} MCP)",
                 "done",
@@ -568,6 +577,9 @@ class VaakPilotOverlay(Gtk.Window):
         self.cfg["speak"] = self.chk_speak.get_active()
         self.cfg["show_reticle"] = self.chk_reticle.get_active()
         self.cfg["use_memory"] = self.chk_mem.get_active()
+        self.cfg["always_listen"] = self.chk_always_listen.get_active()
+        if not self.cfg["always_listen"]:
+            self._hands_free = False
         self.cfg["max_steps"] = int(self.steps_spin.get_value())
         save_settings(self.cfg)
 
@@ -664,8 +676,16 @@ class VaakPilotOverlay(Gtk.Window):
                 self._resolve_confirm(False)
                 return True
             if self.busy and self.agent is not None:
+                self._hands_free = False
+                self._rearm_pending = False
                 self.agent.stop()
                 self._set_status("Stopped (Esc).")
+                return True
+            if self.recording:
+                self._hands_free = False
+                self._cancel_listen = True
+                self.recorder.stop()
+                self._set_status("Mic paused (Esc). Click orb to listen again.")
                 return True
             if self.drawer.get_visible():
                 self.drawer.hide()
@@ -694,20 +714,35 @@ class VaakPilotOverlay(Gtk.Window):
             self._set_status("Interrupted — listening for your new command...")
             self.busy = False
         if self.recording:
+            # Clicking orb while actively listening: stop hands-free & cancel if silent, or send now
+            self._cancel_listen = False
             self.recorder.stop()
             return
 
         stop_speaking()
+        self._cancel_listen = False
+        self._rearm_pending = False
+        self._hands_free = bool(self.cfg.get("always_listen", True))
+        self._begin_listen()
+
+    def _begin_listen(self) -> None:
+        if self.recording or self.busy:
+            return
         self.recording = True
         self._set_orb_state("listening")
-        self._set_status("Listening live... speak now (auto-sends on pause)")
+        silence_s = float(self.cfg.get("silence_seconds", 2.6))
+        if silence_s < 1.8:
+            silence_s = 2.6
+        self._set_status(
+            f"Listening{' (hands-free)' if self._hands_free else ''}... speak freely ({silence_s:.1f}s pause sends)"
+        )
         lang = self.cfg["lang"]
 
         def _listen_worker() -> None:
             try:
                 transcript, ms = self.recorder.listen_until_silence(
                     lang,
-                    silence_seconds=float(self.cfg.get("silence_seconds", 1.0)),
+                    silence_seconds=silence_s,
                     on_state=lambda s: self._set_status(s),
                     on_level=lambda lv: GLib.idle_add(lambda v=lv: (self.orb.set_level(v), False)[1]),
                 )
@@ -716,10 +751,17 @@ class VaakPilotOverlay(Gtk.Window):
                 def _done() -> bool:
                     self.recording = False
                     self.orb.set_level(0.0)
+                    if self._cancel_listen:
+                        self._cancel_listen = False
+                        self._set_orb_state("idle")
+                        return False
                     if transcript:
                         self.entry.set_text(transcript)
                         self._set_status(f"Heard ({ms}ms): {transcript[:90]}")
                         self._start_task(transcript, lang_override=detected_lang if lang == "Auto" else None)
+                    elif self._hands_free and not self.busy:
+                        # Idle recycle: stay continuously listening until user speaks or presses Esc
+                        GLib.timeout_add(350, lambda: (self._begin_listen() if self._hands_free and not self.busy and not self.recording else None, False)[1])
                     else:
                         self._set_orb_state("idle")
                         self._set_status("Didn't hear speech — click the orb and speak.")
@@ -732,6 +774,7 @@ class VaakPilotOverlay(Gtk.Window):
                 def _err() -> bool:
                     self.recording = False
                     self.orb.set_level(0.0)
+                    self._hands_free = False
                     self._set_orb_state("idle")
                     self._set_status(f"Mic error: {err_msg}", "risk")
                     return False
@@ -739,6 +782,24 @@ class VaakPilotOverlay(Gtk.Window):
                 GLib.idle_add(_err)
 
         threading.Thread(target=_listen_worker, daemon=True).start()
+
+    def _schedule_rearm(self, delay_ms: int = 700) -> None:
+        if not (self._hands_free and bool(self.cfg.get("always_listen", True))):
+            return
+        if self._rearm_pending:
+            return
+        self._rearm_pending = True
+
+        def _fire() -> bool:
+            self._rearm_pending = False
+            if self.busy or self.recording or self._speaking or not self._hands_free:
+                if self._speaking and self._hands_free and not self.busy:
+                    self._schedule_rearm(450)
+                return False
+            self._begin_listen()
+            return False
+
+        GLib.timeout_add(delay_ms, _fire)
 
     def on_go_clicked(self, _widget: Gtk.Widget) -> None:
         if self.busy and self.agent is not None:
@@ -792,6 +853,12 @@ class VaakPilotOverlay(Gtk.Window):
             kind = "done" if msg.startswith("Done") else ("risk" if "Risky" in msg or "Error" in msg else "")
             self._set_status(msg, kind)
 
+        def _on_speaking(flag: bool) -> None:
+            self._speaking = flag
+            self._set_orb_state("speaking" if flag else "idle")
+            if not flag and not self.busy:
+                GLib.idle_add(lambda: (self._schedule_rearm(500), False)[1])
+
         def _worker() -> None:
             assert self.agent is not None
             try:
@@ -802,7 +869,7 @@ class VaakPilotOverlay(Gtk.Window):
                     on_status=on_status_smart,
                     on_step_meta=on_step_meta,
                     on_target=on_target,
-                    on_speaking=lambda flag: self._set_orb_state("speaking" if flag else "idle"),
+                    on_speaking=_on_speaking,
                     before_capture=hide_for_os,
                     after_capture=show_after_os,
                     before_action=hide_for_os,
@@ -816,6 +883,8 @@ class VaakPilotOverlay(Gtk.Window):
                 show_after_os()
                 self._set_orb_state("idle")
                 self._set_busy(False)
+                if self._hands_free and not self._speaking:
+                    GLib.idle_add(lambda: (self._schedule_rearm(800), False)[1])
 
         threading.Thread(target=_worker, daemon=True).start()
 

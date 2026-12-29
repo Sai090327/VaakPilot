@@ -29,10 +29,11 @@ public final class VoiceRecorder {
      * Records 16kHz mono PCM16 with auto-stop VAD (same calibrated threshold strategy as desktop agent.py).
      * Returns WAV bytes, or null if cancelled or no speech detected.
      */
-    public byte[] recordWav(StatusCallback cb) throws SecurityException {
+    public byte[] recordWav(int silenceMs, StatusCallback cb) throws SecurityException {
         cancelled.set(false);
         forceStop.set(false);
 
+        int safeSilenceMs = Math.max(1500, Math.min(6000, silenceMs));
         int minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         );
@@ -53,38 +54,61 @@ public final class VoiceRecorder {
         ByteArrayOutputStream pcm = new ByteArrayOutputStream();
         byte[] chunk = new byte[1600 * 2]; // 100ms frames
         boolean heardSpeech = false;
+        int loudStreak = 0;
         double noiseFloor = 180.0;
         long startMs = System.currentTimeMillis();
+        long speechStartMs = 0L;
         long lastLoudMs = startMs;
         int frames = 0;
 
         try {
             rec.startRecording();
-            if (cb != null) cb.onStatus("Listening... speak now");
+            if (cb != null) cb.onStatus("Listening... take your time (" + (safeSilenceMs / 1000.0) + "s pause sends)");
 
             while (!cancelled.get()) {
                 int n = rec.read(chunk, 0, chunk.length);
                 if (n <= 0) continue;
-                pcm.write(chunk, 0, n);
                 double rms = computeRms(chunk, n);
                 frames++;
 
                 if (frames <= 4) {
+                    pcm.write(chunk, 0, n);
                     noiseFloor = (noiseFloor * 0.5) + (rms * 0.5);
+                    continue;
                 }
                 double thresh = Math.min(2200.0, Math.max(420.0, noiseFloor * 1.45 + 200.0));
                 long now = System.currentTimeMillis();
 
                 if (rms > thresh) {
-                    if (!heardSpeech && cb != null) cb.onStatus("Hearing you...");
-                    heardSpeech = true;
-                    lastLoudMs = now;
+                    loudStreak++;
+                    if (loudStreak >= 2) {
+                        if (!heardSpeech) {
+                            speechStartMs = now;
+                            if (cb != null) cb.onStatus("Hearing you... finish speaking or tap orb");
+                        }
+                        heardSpeech = true;
+                        lastLoudMs = now;
+                    }
+                } else {
+                    loudStreak = 0;
+                }
+
+                if (heardSpeech) {
+                    pcm.write(chunk, 0, n);
+                } else {
+                    // Keep short pre-roll (~600ms) so first syllable isn't clipped
+                    pcm.write(chunk, 0, n);
+                    if (pcm.size() > SAMPLE_RATE * 2) {
+                        byte[] all = pcm.toByteArray();
+                        pcm.reset();
+                        pcm.write(all, all.length - SAMPLE_RATE, SAMPLE_RATE);
+                    }
                 }
 
                 if (forceStop.get()) break;
-                if (heardSpeech && (now - lastLoudMs) > 1300) break;
-                if (!heardSpeech && (now - startMs) > 7000) break;
-                if ((now - startMs) > 16000) break;
+                if (heardSpeech && (now - lastLoudMs) > safeSilenceMs) break;
+                if (!heardSpeech && (now - startMs) > 15000) break;
+                if (heardSpeech && (now - speechStartMs) > 30000) break;
             }
         } finally {
             try { rec.stop(); } catch (Exception ignored) {}

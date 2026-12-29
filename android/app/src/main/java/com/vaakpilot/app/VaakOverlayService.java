@@ -119,7 +119,10 @@ public class VaakOverlayService extends Service {
     private boolean chipsOpen = false;
     private boolean busy = false;
     private boolean listening = false;
+    private boolean handsFree = false;
+    private boolean speaking = false;
     private boolean inputFocused = false;
+    private boolean micCancelledByUser = false;
 
     private VoiceRecorder recorder;
     private AgentRunner activeRunner;
@@ -622,11 +625,13 @@ public class VaakOverlayService extends Service {
     private void onOrbTap() {
         stopSpeech();
         if (busy) {
+            handsFree = false;
             stopCurrentTask();
             showStatus("Stopped.");
             return;
         }
         if (listening && recorder != null) {
+            micCancelledByUser = false;
             recorder.stopAndSubmit();
             return;
         }
@@ -638,10 +643,13 @@ public class VaakOverlayService extends Service {
             showStatus("Add Sarvam key in Setup for saaras:v4 mic — or type command.");
             return;
         }
+        handsFree = prefs.alwaysListen();
+        micCancelledByUser = false;
         startVoiceCapture();
     }
 
     private void startVoiceCapture() {
+        if (listening || busy || !running) return;
         listening = true;
         main.post(() -> {
             orbBtn.setBackground(roundBg("#EF4444", 22, "#FECACA"));
@@ -650,16 +658,16 @@ public class VaakOverlayService extends Service {
         recorder = new VoiceRecorder();
         bg.execute(() -> {
             String transcript = "";
+            boolean errored = false;
             try {
-                byte[] wav = recorder.recordWav(this::showStatus);
-                if (wav == null) {
-                    showStatus("No speech heard. Tap orb to try again.");
-                } else {
+                byte[] wav = recorder.recordWav(prefs.silenceMs(), this::showStatus);
+                if (wav != null) {
                     showStatus("Transcribing (saaras:v4)...");
                     transcript = AiClient.transcribeWav(prefs, wav, prefs.lang());
                     appendLog("VOICE: " + transcript);
                 }
             } catch (Exception e) {
+                errored = true;
                 showStatus("Mic error: " + e.getMessage());
                 appendLog("MIC ERR: " + e.getMessage());
             } finally {
@@ -670,12 +678,37 @@ public class VaakOverlayService extends Service {
                     updateBubbleAppearance();
                 });
             }
+            if (errored) {
+                handsFree = false;
+                return;
+            }
+            if (micCancelledByUser) {
+                micCancelledByUser = false;
+                showStatus("Mic paused. Tap orb to listen again.");
+                return;
+            }
             if (transcript != null && !transcript.isEmpty()) {
                 final String goal = transcript;
                 main.post(() -> cmdInput.setText(goal));
                 startAgent(goal);
+            } else if (handsFree && prefs.alwaysListen() && running && !busy) {
+                scheduleRearm(350);
+            } else {
+                showStatus("No speech heard. Tap orb to try again.");
             }
         });
+    }
+
+    private void scheduleRearm(long delayMs) {
+        if (!handsFree || !prefs.alwaysListen() || !running) return;
+        main.postDelayed(() -> {
+            if (!handsFree || !prefs.alwaysListen() || !running || busy || listening) return;
+            if (speaking) {
+                scheduleRearm(450);
+                return;
+            }
+            startVoiceCapture();
+        }, delayMs);
     }
 
     private volatile CountDownLatch confirmLatch;
@@ -689,6 +722,8 @@ public class VaakOverlayService extends Service {
     }
 
     private void stopCurrentTask() {
+        handsFree = false;
+        micCancelledByUser = true;
         if (recorder != null) recorder.cancel();
         if (activeRunner != null) activeRunner.stop();
         resolveConfirm(false);
@@ -759,6 +794,9 @@ public class VaakOverlayService extends Service {
                     setBusyUi(false);
                     showStatus(summary);
                     setExpanded(true);
+                    if (handsFree && prefs.alwaysListen()) {
+                        scheduleRearm(900);
+                    }
                 });
             }
         });
@@ -767,6 +805,7 @@ public class VaakOverlayService extends Service {
     }
 
     private void stopSpeech() {
+        speaking = false;
         if (mp != null) {
             try { mp.stop(); mp.release(); } catch (Exception ignored) {}
             mp = null;
@@ -778,6 +817,7 @@ public class VaakOverlayService extends Service {
 
     private void speakText(String text) {
         if (text == null || text.trim().isEmpty()) return;
+        speaking = true;
         bg.execute(() -> {
             if (!prefs.sarvamKey().isEmpty()) {
                 try {
@@ -789,18 +829,22 @@ public class VaakOverlayService extends Service {
                         }
                         main.post(() -> {
                             stopSpeech();
+                            speaking = true;
                             try {
                                 mp = new MediaPlayer();
                                 mp.setDataSource(tmp.getAbsolutePath());
                                 mp.setOnCompletionListener(m -> {
                                     m.release();
                                     mp = null;
+                                    speaking = false;
                                     //noinspection ResultOfMethodCallIgnored
                                     tmp.delete();
+                                    if (handsFree && prefs.alwaysListen() && !busy) scheduleRearm(450);
                                 });
                                 mp.prepare();
                                 mp.start();
                             } catch (Exception e) {
+                                speaking = false;
                                 //noinspection ResultOfMethodCallIgnored
                                 tmp.delete();
                             }
@@ -813,6 +857,7 @@ public class VaakOverlayService extends Service {
                 tts.speak(text.length() > 320 ? text.substring(0, 320) : text,
                         TextToSpeech.QUEUE_FLUSH, null, "vp_reply");
             }
+            main.postDelayed(() -> speaking = false, 2600);
         });
     }
 }

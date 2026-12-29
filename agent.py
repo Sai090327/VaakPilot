@@ -384,8 +384,9 @@ class NativeVoiceRecorder:
         lang: str = "Auto",
         *,
         speech_threshold: float = 420.0,
-        silence_seconds: float = 1.0,
-        max_seconds: float = 14.0,
+        silence_seconds: float = 2.6,
+        max_seconds: float = 30.0,
+        idle_seconds: float = 20.0,
         on_state: Callable[[str], None] | None = None,
         on_level: Callable[[float], None] | None = None,
     ) -> tuple[str, int]:
@@ -399,26 +400,29 @@ class NativeVoiceRecorder:
         )
         self._proc = proc
         heard_speech = False
+        loud_streak = 0
         silence_chunks = 0
         max_silence_chunks = max(1, int(silence_seconds / 0.05))
+        max_idle_chunks = max(1, int(idle_seconds / 0.05))
         max_total_chunks = max(1, int(max_seconds / 0.05))
+        speech_chunks = 0
         noise_samples: list[float] = []
         dyn_threshold = speech_threshold
 
         try:
             assert proc.stdout is not None
-            for i in range(max_total_chunks):
+            for i in range(max_idle_chunks + max_total_chunks):
                 if self._stop_event.is_set():
                     break
                 chunk = proc.stdout.read(self.CHUNK_BYTES)
                 if not chunk:
                     break
-                self._pcm_buf.extend(chunk)
                 level = self._rms(chunk)
                 if on_level:
                     on_level(min(1.0, level / 4500.0))
 
                 if i < 6:
+                    self._pcm_buf.extend(chunk)
                     noise_samples.append(level)
                     if i == 5:
                         floor = sum(noise_samples) / len(noise_samples)
@@ -428,14 +432,31 @@ class NativeVoiceRecorder:
                     continue
 
                 if level >= dyn_threshold:
-                    if not heard_speech and on_state:
-                        on_state("Hearing you... (pause to send, or click orb)")
-                    heard_speech = True
-                    silence_chunks = 0
-                elif heard_speech:
-                    silence_chunks += 1
-                    if silence_chunks >= max_silence_chunks:
+                    loud_streak += 1
+                    if loud_streak >= 2:
+                        if not heard_speech and on_state:
+                            on_state(f"Hearing you... ({silence_seconds:.1f}s pause sends, or click orb)")
+                        heard_speech = True
+                        silence_chunks = 0
+                else:
+                    loud_streak = 0
+                    if heard_speech:
+                        silence_chunks += 1
+                        if silence_chunks >= max_silence_chunks:
+                            break
+
+                if heard_speech:
+                    self._pcm_buf.extend(chunk)
+                    speech_chunks += 1
+                    if speech_chunks >= max_total_chunks:
                         break
+                elif i >= max_idle_chunks:
+                    break
+                else:
+                    # Keep tiny rolling pre-roll so first syllable isn't clipped
+                    self._pcm_buf.extend(chunk)
+                    if len(self._pcm_buf) > self.CHUNK_BYTES * 12:
+                        del self._pcm_buf[: len(self._pcm_buf) - self.CHUNK_BYTES * 12]
         finally:
             self._proc = None
             if on_level:

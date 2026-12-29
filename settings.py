@@ -108,7 +108,8 @@ DEFAULTS: dict[str, Any] = {
     "show_reticle": True,
     "use_memory": True,
     "max_steps": 0,  # 0 = Auto (dynamically adapts to prompt complexity)
-    "silence_seconds": 1.0,
+    "silence_seconds": 2.6,
+    "always_listen": True,
     "agents": [],
     "mcp_servers": [],
 }

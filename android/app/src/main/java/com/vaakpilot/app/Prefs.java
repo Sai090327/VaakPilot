@@ -78,6 +78,15 @@ public final class Prefs {
         return sp.getBoolean("live_mode", true);
     }
 
+    public boolean alwaysListen() {
+        return sp.getBoolean("always_listen", true);
+    }
+
+    public int silenceMs() {
+        int ms = sp.getInt("silence_ms", 2600);
+        return Math.max(1500, Math.min(6000, ms));
+    }
+
     public boolean configured() {
         return sp.getBoolean("configured", false);
     }
@@ -90,7 +99,11 @@ public final class Prefs {
         sp.edit().putBoolean("live_mode", live).apply();
     }
 
-    public void saveSetup(int provIdx, String url, String model, String apiKey, String sarvamKey, String lang, boolean speak, boolean live) {
+    public void setAlwaysListen(boolean on) {
+        sp.edit().putBoolean("always_listen", on).apply();
+    }
+
+    public void saveSetup(int provIdx, String url, String model, String apiKey, String sarvamKey, String lang, boolean speak, boolean live, boolean alwaysListen) {
         sp.edit()
                 .putBoolean("configured", true)
                 .putInt("provider_idx", provIdx)
@@ -101,6 +114,7 @@ public final class Prefs {
                 .putString("lang", lang)
                 .putBoolean("speak", speak)
                 .putBoolean("live_mode", live)
+                .putBoolean("always_listen", alwaysListen)
                 .apply();
     }
 

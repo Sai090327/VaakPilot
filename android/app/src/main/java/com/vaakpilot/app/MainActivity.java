@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private Spinner langSpinner;
     private CheckBox speakChk;
     private CheckBox liveChk;
+    private CheckBox alwaysListenChk;
     private TextView testResult;
     private TextView logView;
     private boolean setupExpanded = true;
@@ -256,6 +257,12 @@ public class MainActivity extends Activity {
         liveChk.setTextSize(12);
         liveChk.setChecked(prefs.liveMode());
 
+        alwaysListenChk = new CheckBox(this);
+        alwaysListenChk.setText("Always listen (hands-free mic loop)");
+        alwaysListenChk.setTextColor(Color.parseColor("#E2E8F0"));
+        alwaysListenChk.setTextSize(12);
+        alwaysListenChk.setChecked(prefs.alwaysListen());
+
         final boolean[] firstSelect = {true};
         provSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -286,6 +293,7 @@ public class MainActivity extends Activity {
         setupBody.addView(langSpinner);
         setupBody.addView(speakChk);
         setupBody.addView(liveChk);
+        setupBody.addView(alwaysListenChk);
 
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -443,7 +451,8 @@ public class MainActivity extends Activity {
                 sarvamKeyEdit.getText().toString(),
                 Prefs.LANGS[langSpinner.getSelectedItemPosition()],
                 speakChk.isChecked(),
-                liveChk.isChecked()
+                liveChk.isChecked(),
+                alwaysListenChk.isChecked()
         );
         if (showToast) Toast.makeText(this, "Saved!", Toast.LENGTH_SHORT).show();
     }
